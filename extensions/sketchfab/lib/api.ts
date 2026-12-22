@@ -1,8 +1,11 @@
 const UID = /^[a-f0-9]{32}$/i;
 const API = "https://api.sketchfab.com/v3";
 export const sorts = ["relevance", "-likeCount", "-viewCount", "-publishedAt", "-processedAt"] as const;
+export const pageSize = { minimum: 1, maximum: 24, default: 12 } as const;
 export const thumbnailWidths = { small: 256, medium: 720, large: 1024 } as const;
-const maxImageBytes = 1.5 * 1024 * 1024;
+export const defaultThumbnailSize = "medium";
+const maxImageMiB = 1.5;
+const maxImageBytes = maxImageMiB * 1024 * 1024;
 
 export interface SearchOptions {
   query?: string;
@@ -89,7 +92,7 @@ export function searchUrlToParams(input: string): URLSearchParams {
 export function buildSearchParams(options: SearchOptions): URLSearchParams {
   const params = options.search_url ? searchUrlToParams(options.search_url) : new URLSearchParams();
   params.set("type", "models");
-  if (!params.has("count")) params.set("count", "12");
+  if (!params.has("count")) params.set("count", String(pageSize.default));
   const { search_url, query, tags, ...filters } = options;
   for (const [key, value] of Object.entries({ ...filters, q: query, tags: tags?.join(",") })) {
     if (value === undefined) continue;
@@ -106,7 +109,9 @@ export function buildSearchParams(options: SearchOptions): URLSearchParams {
     }
   }
   const count = Number(params.get("count"));
-  if (count < 1 || count > 24) throw new Error("count must be between 1 and 24.");
+  if (count < pageSize.minimum || count > pageSize.maximum) {
+    throw new Error(`count must be between ${pageSize.minimum} and ${pageSize.maximum}.`);
+  }
   if (params.has("max_face_count") && Number(params.get("min_face_count")) > Number(params.get("max_face_count"))) {
     throw new Error("min_face_count cannot exceed max_face_count.");
   }
@@ -172,7 +177,7 @@ export async function getModel(ref: string, signal?: AbortSignal) {
   };
 }
 
-export async function fetchThumbnail(images: Thumbnail[], size: keyof typeof thumbnailWidths = "medium", signal?: AbortSignal) {
+export async function fetchThumbnail(images: Thumbnail[], size: keyof typeof thumbnailWidths = defaultThumbnailSize, signal?: AbortSignal) {
   const distance = (image: Thumbnail) => Math.abs(image.width - thumbnailWidths[size]);
   const best = images.filter(image => (image.size ?? 0) <= maxImageBytes &&
     URL.parse(image.url)?.origin === "https://media.sketchfab.com").sort((a, b) => distance(a) - distance(b))[0];
@@ -187,7 +192,7 @@ export async function fetchThumbnail(images: Thumbnail[], size: keyof typeof thu
   let length = 0;
   for await (const chunk of response.body) {
     length += chunk.byteLength;
-    if (length > maxImageBytes) throw new Error("Sketchfab thumbnail exceeds 1.5 MiB.");
+    if (length > maxImageBytes) throw new Error(`Sketchfab thumbnail exceeds ${maxImageMiB} MiB.`);
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);

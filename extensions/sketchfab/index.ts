@@ -1,8 +1,10 @@
 import { StringEnum } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { fetchThumbnail, getModel, searchModels, sorts } from "./lib/api.ts";
+import {
+  defaultThumbnailSize, fetchThumbnail, getModel, pageSize, searchModels, type SearchOptions, sorts, thumbnailWidths,
+} from "./lib/api.ts";
 import { type DownloadedModel, runDownload } from "./lib/download.ts";
 import { formatDownload, formatPreview, formatSearch, plain } from "./lib/format.ts";
 
@@ -22,16 +24,41 @@ const searchParameters = Type.Object({
   staffpicked: Type.Optional(Type.Boolean()),
   min_face_count: Type.Optional(Type.Integer({ minimum: 0 })),
   max_face_count: Type.Optional(Type.Integer({ minimum: 0 })),
-  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 24, description: "Page size (default 12)." })),
+  count: Type.Optional(Type.Integer({
+    minimum: pageSize.minimum, maximum: pageSize.maximum, description: `Page size (default ${pageSize.default}).`,
+  })),
   cursor: Type.Optional(Type.String({ description: "Next cursor from a search with the same filters." })),
-}, { additionalProperties: false });
+} satisfies Record<keyof SearchOptions, unknown>, { additionalProperties: false });
 
 const modelRef = Type.String({ description: "Sketchfab model URL or 32-character hex UID." });
+const thumbnailSizes = Object.keys(thumbnailWidths) as (keyof typeof thumbnailWidths)[];
+const widthLabels = thumbnailSizes.map(size => String(thumbnailWidths[size]) + (size === defaultThumbnailSize ? " (default)" : ""));
+const widthList = new Intl.ListFormat("en-GB", { type: "disjunction" }).format(widthLabels);
+
+const searchLabel = "Sketchfab search";
+const downloadLabel = "Sketchfab download";
+
+function renderToolCall(theme: Theme, label: string, value: string) {
+  return new Text(theme.fg("toolTitle", theme.bold(label + " ")) + theme.fg("accent", value), 0, 0);
+}
+
+function renderTextResult<T>(
+  { content, details }: AgentToolResult<T | undefined>,
+  format: (details: T, compact: boolean) => string,
+  theme: Theme,
+  { expanded, isError, isPartial }: { expanded: boolean; isError: boolean; isPartial?: boolean },
+) {
+  const first = content[0];
+  const text = first?.type === "text" ? first.text : "";
+  if (isError) return new Text(theme.fg("error", text), 0, 0);
+  if (isPartial) return new Text(theme.fg("muted", text), 0, 0);
+  return new Text(details && !expanded ? format(details, true) : text, 0, 0);
+}
 
 export default function sketchfab(pi: ExtensionAPI) {
   pi.registerTool({
     name: "sketchfab_search",
-    label: "Sketchfab search",
+    label: searchLabel,
     description: "Find Sketchfab 3D models by keywords, filters or search URL. Searches all models by default. Returns numbered metadata, UIDs and a pagination cursor, without images.",
     promptSnippet: "Search Sketchfab 3D models and compare geometry and popularity.",
     promptGuidelines: [
@@ -44,14 +71,10 @@ export default function sketchfab(pi: ExtensionAPI) {
     },
     renderCall(args, theme) {
       const query = args.query || args.search_url || "Browse models";
-      return new Text(theme.fg("toolTitle", theme.bold("Sketchfab search ")) + theme.fg("accent", plain(query)), 0, 0);
+      return renderToolCall(theme, searchLabel, plain(query));
     },
-    renderResult(result, { expanded }, theme, context) {
-      const first = result.content[0];
-      const text = first?.type === "text" ? first.text : "";
-      if (context.isError) return new Text(theme.fg("error", text), 0, 0);
-      const page = result.details as Awaited<ReturnType<typeof searchModels>> | undefined;
-      return new Text(page && !expanded ? formatSearch(page, true) : text, 0, 0);
+    renderResult(result, { expanded }, theme, { isError }) {
+      return renderTextResult(result, formatSearch, theme, { expanded, isError });
     },
   });
 
@@ -65,7 +88,7 @@ export default function sketchfab(pi: ExtensionAPI) {
     ],
     parameters: Type.Object({
       model: modelRef,
-      thumbnail_size: choice(["small", "medium", "large"], "Target width: 256, 720 (default) or 1024 pixels."),
+      thumbnail_size: choice(thumbnailSizes, `Target width: ${widthList} pixels.`),
     }, { additionalProperties: false }),
     async execute(_id, params, signal) {
       const { thumbnails, ...details } = await getModel(params.model, signal);
@@ -83,7 +106,7 @@ export default function sketchfab(pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "sketchfab_download",
-    label: "Sketchfab download",
+    label: downloadLabel,
     description: "Download any public Sketchfab 3D model via the configured Sketchfab Docker CLI and return host paths to the glTF file and textures. Reuses cached downloads unless force is true. First run builds the Docker image and can take several minutes.",
     promptSnippet: "Download any public Sketchfab 3D model to the CLI downloads folder and return host paths.",
     promptGuidelines: [
@@ -93,7 +116,7 @@ export default function sketchfab(pi: ExtensionAPI) {
       model: modelRef,
       force: Type.Optional(Type.Boolean({ description: "Re-download even if this model is already cached (default false)." })),
     }, { additionalProperties: false }),
-    async execute(_id, params, signal, onUpdate): Promise<{ content: { type: "text"; text: string }[]; details: DownloadedModel | undefined }> {
+    async execute(_id, params, signal, onUpdate): Promise<AgentToolResult<DownloadedModel | undefined>> {
       const downloaded = await runDownload({
         model: params.model,
         force: params.force,
@@ -106,19 +129,10 @@ export default function sketchfab(pi: ExtensionAPI) {
     },
     renderCall(args, theme) {
       const suffix = args.force ? " (force)" : "";
-      return new Text(
-        theme.fg("toolTitle", theme.bold("Sketchfab download ")) + theme.fg("accent", plain(args.model) + suffix),
-        0,
-        0,
-      );
+      return renderToolCall(theme, downloadLabel, plain(args.model) + suffix);
     },
-    renderResult(result, { expanded, isPartial }, theme, context) {
-      const first = result.content[0];
-      const text = first?.type === "text" ? first.text : "";
-      if (context.isError) return new Text(theme.fg("error", text), 0, 0);
-      if (isPartial) return new Text(theme.fg("muted", text), 0, 0);
-      const downloaded = result.details as DownloadedModel | undefined;
-      return new Text(downloaded && !expanded ? formatDownload(downloaded, true) : text, 0, 0);
+    renderResult(result, { expanded, isPartial }, theme, { isError }) {
+      return renderTextResult(result, formatDownload, theme, { expanded, isError, isPartial });
     },
   });
 }

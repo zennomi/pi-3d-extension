@@ -9,8 +9,12 @@ export function plain(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
 }
 
+function modelTitle(model: { name: string; author: string }): string {
+  return `${plain(model.name)} by @${plain(model.author)}`;
+}
+
 function modelText(model: Page["results"][number], compact = false): string {
-  const title = `${plain(model.name)} by @${plain(model.author)}`;
+  const title = modelTitle(model);
   if (compact) return `${title} · ${model.faceCount} faces · ${model.likeCount} likes`;
   return [
     `${title} · ${model.uid}`,
@@ -46,7 +50,7 @@ export function formatSearch(page: Page, compact = false): string {
 
 export function formatDownload(model: DownloadedModel, compact = false): string {
   const status = model.cached ? "cached" : "downloaded";
-  const title = `${plain(model.name)} by @${plain(model.author)}`;
+  const title = modelTitle(model);
   if (compact) return `${title} (${status}) · ${plain(model.modelPath)}`;
   return [
     `${title} · ${model.uid} (${status})`,

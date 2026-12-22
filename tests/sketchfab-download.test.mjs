@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import register from "../extensions/sketchfab/index.ts";
-import { DEFAULT_DOWNLOAD_TIMEOUT_MS, downloadConfig } from "../extensions/sketchfab/lib/config.ts";
+import { downloadConfig } from "../extensions/sketchfab/lib/config.ts";
 import { findDownloaded, mapContainerPath, runDownload } from "../extensions/sketchfab/lib/download.ts";
 
 const uid = "0123456789abcdef0123456789abcdef";
 const prefixCollisionUid = "01234567ffffffffffffffffffffffff";
 const viewerUrl = `https://sketchfab.com/3d-models/blue-car-${uid}`;
+const blueCarFolder = `Blue_Car-${uid.slice(0, 8)}`;
 
 const tools = {};
 register({ registerTool(tool) { tools[tool.name] = tool; } });
@@ -42,18 +43,9 @@ function writeFakeCli(dir, scriptBody) {
   return cliPath;
 }
 
-function writeFixtureModel(downloadsDir, folderName, infoOverrides = {}, withTextures = true) {
-  const folder = join(downloadsDir, folderName);
-  mkdirSync(folder, { recursive: true });
-  const fileName = infoOverrides.file_name ?? "Blue_Car";
-  writeFileSync(join(folder, `${fileName}.gltf`), "{}", "utf8");
-  if (withTextures) {
-    const texDir = join(folder, "textures");
-    mkdirSync(texDir, { recursive: true });
-    writeFileSync(join(texDir, "albedo.png"), "png", "utf8");
-    writeFileSync(join(texDir, "normal.png"), "png", "utf8");
-  }
-  const info = {
+function fixtureInfo(folderName, overrides) {
+  const fileName = "Blue_Car";
+  return {
     uid,
     name: "Blue Car",
     file_name: fileName,
@@ -61,9 +53,19 @@ function writeFixtureModel(downloadsDir, folderName, infoOverrides = {}, withTex
     source_url: viewerUrl,
     output: `/app/downloads/${folderName}/${fileName}.gltf`,
     format: "gltf",
-    textures: withTextures ? 2 : 0,
-    ...infoOverrides,
+    textures: 2,
+    ...overrides,
   };
+}
+
+function writeFixtureModel(downloadsDir, folderName, overrides) {
+  const info = fixtureInfo(folderName, overrides);
+  const folder = join(downloadsDir, folderName);
+  const texDir = join(folder, "textures");
+  mkdirSync(texDir, { recursive: true });
+  writeFileSync(join(folder, `${info.file_name}.gltf`), "{}", "utf8");
+  writeFileSync(join(texDir, "albedo.png"), "png", "utf8");
+  writeFileSync(join(texDir, "normal.png"), "png", "utf8");
   const infoPath = join(folder, "info.json");
   writeFileSync(infoPath, JSON.stringify(info, null, 2), "utf8");
   return { folder, infoPath };
@@ -78,8 +80,8 @@ test("downloadConfig reads env lazily, applies defaults and reports setup hint w
   process.env.SKETCHFAB_CLI_PATH = cliPath;
   assert.deepEqual(downloadConfig(), {
     cliPath,
-    downloadsDir: join(dirname(cliPath), "downloads"),
-    timeoutMs: DEFAULT_DOWNLOAD_TIMEOUT_MS,
+    downloadsDir: join(root, "downloads"),
+    timeoutMs: 30 * 60 * 1000,
   });
 
   const customDownloads = join(root, "custom-dl");
@@ -126,7 +128,7 @@ test("findDownloaded locates matching info.json, ignores prefix collisions and p
   assert.equal(await findDownloaded(uid, downloadsDir), null);
 
   const older = writeFixtureModel(downloadsDir, `Blue_Car_Old-${uid.slice(0, 8)}`, { name: "Older Car" });
-  const newer = writeFixtureModel(downloadsDir, `Blue_Car-${uid.slice(0, 8)}`, { name: "Newer Car" });
+  const newer = writeFixtureModel(downloadsDir, blueCarFolder, { name: "Newer Car" });
   const past = new Date(Date.now() - 10_000);
   utimesSync(older.infoPath, past, past);
 
@@ -146,22 +148,13 @@ test("sketchfab_download returns cached result without invoking CLI, and force b
   const root = makeTempDir(t);
   const downloadsDir = join(root, "downloads");
   const markerFile = join(root, "invoked.txt");
-  writeFixtureModel(downloadsDir, `Blue_Car-${uid.slice(0, 8)}`, { name: "Cached Car" });
+  const { infoPath } = writeFixtureModel(downloadsDir, blueCarFolder, { name: "Cached Car" });
 
   const cliPath = writeFakeCli(root, `
     printf '%s' "$1" > "${markerFile}"
     echo "Re-downloading model..."
-    cat > "${downloadsDir}/Blue_Car-${uid.slice(0, 8)}/info.json" <<'EOF'
-    {
-      "uid": "${uid}",
-      "name": "Fresh Car",
-      "file_name": "Blue_Car",
-      "author": "artist",
-      "source_url": "${viewerUrl}",
-      "output": "/app/downloads/Blue_Car-${uid.slice(0, 8)}/Blue_Car.gltf",
-      "format": "gltf",
-      "textures": 2
-    }
+    cat > "${infoPath}" <<'EOF'
+${JSON.stringify(fixtureInfo(blueCarFolder, { name: "Fresh Car" }))}
 EOF
   `);
   withEnv(t, { SKETCHFAB_CLI_PATH: cliPath });
@@ -189,24 +182,16 @@ EOF
 test("sketchfab_download streams progress, validates model refs, and renders compact/expanded views", async t => {
   const root = makeTempDir(t);
   const downloadsDir = join(root, "downloads");
+  const folder = join(downloadsDir, blueCarFolder);
   const cliPath = writeFakeCli(root, `
-    mkdir -p "${downloadsDir}/Blue_Car-${uid.slice(0, 8)}/textures"
+    mkdir -p "${folder}/textures"
     echo "Passed arg: $1"
     printf '\\033[32mStep 1: Fetching metadata\\033[0m\\n'
     echo "Step 2: Converting to glTF" >&2
-    printf '{}' > "${downloadsDir}/Blue_Car-${uid.slice(0, 8)}/Blue_Car.gltf"
-    printf 'img' > "${downloadsDir}/Blue_Car-${uid.slice(0, 8)}/textures/base.png"
-    cat > "${downloadsDir}/Blue_Car-${uid.slice(0, 8)}/info.json" <<EOF
-    {
-      "uid": "${uid}",
-      "name": "Blue Car",
-      "file_name": "Blue_Car",
-      "author": "artist",
-      "source_url": "$1",
-      "output": "/app/downloads/Blue_Car-${uid.slice(0, 8)}/Blue_Car.gltf",
-      "format": "gltf",
-      "textures": 1
-    }
+    printf '{}' > "${folder}/Blue_Car.gltf"
+    printf 'img' > "${folder}/textures/base.png"
+    cat > "${folder}/info.json" <<EOF
+${JSON.stringify(fixtureInfo(blueCarFolder, { source_url: "$1", textures: 1 }))}
 EOF
   `);
   withEnv(t, { SKETCHFAB_CLI_PATH: cliPath, SKETCHFAB_DOWNLOADS_DIR: downloadsDir });
@@ -224,17 +209,17 @@ EOF
   assert.ok(updates.some(u => u.includes("Step 2: Converting to glTF")));
   assert.ok(updates.every(u => !u.includes("\u001b") && !u.includes("[32m")));
   assert.equal(result.details.sourceUrl, `https://sketchfab.com/3d-models/${uid}`);
-  assert.equal(result.details.modelPath, join(downloadsDir, `Blue_Car-${uid.slice(0, 8)}`, "Blue_Car.gltf"));
-  assert.equal(result.details.texturesDir, join(downloadsDir, `Blue_Car-${uid.slice(0, 8)}`, "textures"));
+  assert.equal(result.details.modelPath, join(folder, "Blue_Car.gltf"));
+  assert.equal(result.details.texturesDir, join(folder, "textures"));
   assert.equal(result.details.textureCount, 1);
 
-  const identityTheme = { fg: (_c, s) => s, bold: s => s };
-  assert.match(tools.sketchfab_download.renderCall({ model: uid, force: true }, identityTheme).render(300).join("\n"), /force/);
-  const render = (opts, ctx = {}) => tools.sketchfab_download.renderResult(result, opts, identityTheme, ctx).render(300).join("\n");
+  const theme = { fg: (color, text) => `[${color}]${text}`, bold: text => text };
+  assert.match(tools.sketchfab_download.renderCall({ model: uid, force: true }, theme).render(300).join("\n"), /force/);
+  const render = (opts, ctx = {}) => tools.sketchfab_download.renderResult(result, opts, theme, ctx).render(300).join("\n");
   assert.ok(!render({ expanded: false }).includes("Folder:"));
   assert.ok(render({ expanded: true }).includes("Folder:"));
-  assert.ok(render({ expanded: false, isPartial: true }).includes("Blue Car"));
-  assert.ok(render({ expanded: false }, { isError: true }).includes("Blue Car"));
+  assert.match(render({ expanded: false, isPartial: true }), /\[muted\]Blue Car/);
+  assert.match(render({ expanded: false }, { isError: true }), /\[error\]Blue Car/);
 });
 
 test("reports CLI failures, missing CLI path, missing info.json, abort and timeout cleanly", async t => {

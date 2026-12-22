@@ -113,19 +113,25 @@ test("empty pages, server cursors and API errors are distinguishable", async t =
 });
 
 test("preview returns one inline JPEG and makes anonymous requests", async t => {
-  const fetch = t.mock.method(globalThis, "fetch", async url => url.includes("/v3/") ? Response.json(model) : jpeg());
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (...args) => {
+    const request = new Request(...args);
+    requests.push(request);
+    return request.url.includes("/v3/") ? Response.json(model) : jpeg();
+  });
   const result = await tools.sketchfab_preview.execute("p", { model: viewerUrl });
-  const calls = fetch.mock.calls.map(c => c.arguments);
-  assert.equal(calls[0][0], `https://api.sketchfab.com/v3/models/${uid}`);
-  assert.equal(calls[0][1].headers, undefined);
-  assert.equal(calls[1][0], "https://media.sketchfab.com/720.jpeg");
-  assert.equal(calls[1][1].headers, undefined);
-  assert.equal(calls[1][1].redirect, "error");
+  assert.deepEqual(requests.map(request => request.url), [
+    `https://api.sketchfab.com/v3/models/${uid}`, "https://media.sketchfab.com/720.jpeg",
+  ]);
+  for (const request of requests) assert.deepEqual([...request.headers], []);
+  assert.equal(requests[1].redirect, "error");
   assert.match(result.content[0].text, /0 materials/);
   assert.match(result.content[0].text, /Tags: car/);
   assert.equal(result.details.description.length, 1200);
   assert.deepEqual(result.content[1], { type: "image", mimeType: "image/jpeg", data: "/9j/2Q==" });
-  assert.ok(!JSON.stringify(result.details).includes("base64"));
+  const details = JSON.stringify(result.details);
+  assert.ok(!details.includes("base64"));
+  assert.ok(!details.includes(result.content[1].data));
 });
 
 test("selects the nearest safe width and enforces the byte limit even with no Content-Length", async t => {
