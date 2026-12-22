@@ -1,139 +1,71 @@
-# Pi Extension Template
+# pi-3d-extension
 
-[![Join dotfield.xyz on Discord](https://img.shields.io/badge/Join%20dotfield.xyz%20on%20Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/4945dXZVW5)
-
-[![CI](https://github.com/eiei114/pi-extension-template/actions/workflows/ci.yml/badge.svg)](https://github.com/eiei114/pi-extension-template/actions/workflows/ci.yml)
-[![Publish](https://github.com/eiei114/pi-extension-template/actions/workflows/publish.yml/badge.svg)](https://github.com/eiei114/pi-extension-template/actions/workflows/publish.yml)
-[![npm version](https://img.shields.io/npm/v/create-pi-extension.svg)](https://www.npmjs.com/package/create-pi-extension)
-[![npm downloads](https://img.shields.io/npm/dm/create-pi-extension.svg)](https://www.npmjs.com/package/create-pi-extension)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Pi package](https://img.shields.io/badge/pi-package-purple.svg)](https://pi.dev/packages)
-[![Trusted Publishing](https://img.shields.io/badge/npm-Trusted%20Publishing-blue.svg)](docs/release.md)
-<a href="https://buymeacoffee.com/ekawano114m"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="217" height="60"></a>
-
-> Template for building Pi packages with extensions, Agent Skills, prompts, and themes.
-
-## What this is
-
-This repository is the **template source** for new Pi extension OSS projects. The published npm package is [`create-pi-extension`](https://www.npmjs.com/package/create-pi-extension) (the scaffold CLI). The repository root is **not** published to npm.
-
-`create-pi-extension` is live on npm — use `bunx create-pi-extension@latest` to scaffold a new project.
-
-## Features
-
-- Interactive `create-pi-extension` CLI for scoped and unscoped package names.
-- TypeScript-first examples for extensions, Agent Skills, prompts, themes, tools, and TUI components.
-- GitHub Actions CI, npm Trusted Publishing, security policy, issue templates, and release automation.
-- Canonical public README with standard badges, install paths, quick start, package contents, and security guidance.
-- Canonical scaffold README shared by CLI-first generation and the GitHub Template setup checklist.
-
-## Install
-
-Create a new Pi extension package with the published CLI:
-
-```bash
-bunx create-pi-extension@latest my-pi-package
-```
+Find, preview and download 3D assets from [Sketchfab](https://sketchfab.com/) in Pi. Search returns a ranked text list; preview sends one thumbnail to the agent for visual comparison; download fetches a glTF model via your local Sketchfab Docker CLI and returns host paths.
 
 ## Quick start
 
-### Primary path (recommended)
+With [Pi](https://pi.dev/) installed, run these commands from the repository root (Node.js 24 and npm):
 
-Scaffold a new project with the published CLI:
-
-```bash
-bunx create-pi-extension@latest my-pi-package
+```sh
+npm ci
+SKETCHFAB_CLI_PATH=/path/to/sketchfab-cli/docker-download.sh pi -e .
 ```
 
-The CLI copies the bundled template, replaces placeholders, and removes bootstrap docs. By default, it then runs `git init` followed by `npm install` in the new directory, so have Git and Node.js (for `npm`) available on your `PATH`. `npm install` writes the `package-lock.json` that the generated `.github/workflows/ci.yml` installs from with `npm ci`, so commit it. Follow the [CLI setup checklist](docs/template-checklist.md#primary-path-create-pi-extension-recommended) to finish setup.
+For persistent installation, run `pi install "$PWD"` instead of `pi -e .`. The package registers three agent tools and the [sketchfab skill](skills/sketchfab/SKILL.md). Search and preview work without `SKETCHFAB_CLI_PATH`, Docker or login.
 
-To skip those commands on a new scaffold, set `CREATE_PI_EXTENSION_SKIP_POST_SETUP=1` (see the [PowerShell example and recovery steps](docs/template-checklist.md#scaffold-post-setup)). If only post-setup failed, keep the generated files and finish setup inside the new directory instead of rerunning the scaffolder.
+Try asking Pi:
 
-For a scoped package name:
+> Find six Sketchfab cars under 10,000 faces, sorted by likes. Preview the top two, compare their silhouettes and download the better fit.
 
-```bash
-bunx create-pi-extension@latest @my-scope/my-pi-tool
+Or paste a search URL:
+
+> https://sketchfab.com/search?sort_by=-likeCount&type=models — preview #1 and inspect its geometry counts.
+
+You can also start a request with `/skill:sketchfab`. Use an image-capable model for visual analysis.
+
+## Tools
+
+### `sketchfab_search`
+
+```json
+{ "query": "car", "max_face_count": 10000, "sort_by": "-likeCount", "count": 6 }
 ```
 
-For non-interactive scaffolding, add `--yes` (or `-y`) before or after the package name. This accepts the default prompt answers; it does not skip post-setup. Use `--version` (or `-v`) to print the CLI version.
+- Use `query`, a Sketchfab `search_url`, or neither to browse. Explicit fields override the supported URL filters. Tracking parameters are ignored.
+- Searches all models by default. Optional filters: `downloadable`, `categories` (slug), `tags` (array), `animated`, `staffpicked`, `min_face_count` and `max_face_count`.
+- `sort_by` accepts `relevance` (default), `-likeCount`, `-viewCount`, `-publishedAt` or `-processedAt`.
+- `count` defaults to 12 (1–24). For the next page, repeat the search with the returned `cursor`. Each page is numbered independently.
 
-The GitHub owner in the generated repository URLs comes from `git config github.user`, then from a slugified `git config user.name`. When neither resolves an owner (for example, a Git name without ASCII characters), a non-interactive run fails before creating anything: set `git config --global github.user <login>`, or rerun in a terminal without `--yes` and with `CREATE_PI_EXTENSION_YES` unset (that override disables the prompts) and answer the `GitHub owner/repo` prompt. In interactive mode that prompt starts empty instead of pre-filling the `your-name` placeholder.
+Each result includes a UID, viewer link, author, counts for faces, vertices and animations, likes and views. Search does not fetch thumbnails.
 
-The author default for non-interactive runs comes from `git config user.name`, and falls back to `Pi Developer` when Git has no configured name (as on many CI machines). Set `CREATE_PI_EXTENSION_AUTHOR` to supply the author deliberately; it takes precedence over the Git name, and its surrounding whitespace is trimmed before the value is written to `package.json` and `LICENSE`. An unset, empty or whitespace-only value counts as not set and falls back to the Git name, then to `Pi Developer`:
+### `sketchfab_preview`
 
-```bash
-CREATE_PI_EXTENSION_AUTHOR="Ada Lovelace" bunx create-pi-extension@latest --yes my-pi-package
+```json
+{ "model": "95baa20ebc5d4d2e869f0b549be838fe", "thumbnail_size": "medium" }
 ```
 
-PowerShell:
+Pass a model URL or 32-character hex UID, not a result number. The tool returns metadata plus the closest JPEG to `small` (256 px), `medium` (720 px, default) or `large` (1024 px). If the image is missing, invalid or over 1.5 MiB, the tool can still return metadata with a warning. A thumbnail is not a 3D viewer or proof that a model is suitable for a particular use.
 
-```powershell
-$env:CREATE_PI_EXTENSION_AUTHOR = 'Ada Lovelace'
-try {
-    bunx create-pi-extension@latest --yes my-pi-package
-} finally {
-    Remove-Item Env:CREATE_PI_EXTENSION_AUTHOR
-}
+### `sketchfab_download`
+
+```json
+{ "model": "95baa20ebc5d4d2e869f0b549be838fe", "force": false }
 ```
 
-### Secondary path: GitHub Template
+Pass any public model URL or 32-character hex UID. If a matching `info.json` already exists in the CLI downloads directory and `force` is not `true`, the cached host paths are returned immediately. Otherwise the tool runs `SKETCHFAB_CLI_PATH`, streams progress, maps the container `/app/downloads/...` path to the host path and returns the folder, `.gltf` path, `textures/` directory and count, author and source link. Downloaded files stay in the CLI downloads directory and are not copied. The first Docker run builds the image and may take several minutes.
 
-Prefer GitHub-first onboarding? Follow the [GitHub Template setup checklist](docs/template-checklist.md#secondary-path-github-template) for public and private creation commands, the standard package README, repository settings, and post-generation cleanup.
+## Configuration and privacy
 
-## Legacy npm package
+| Environment variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SKETCHFAB_CLI_PATH` | For download only | — | Path to `docker-download.sh` |
+| `SKETCHFAB_DOWNLOADS_DIR` | No | `<dirname(CLI)>/downloads` | Host directory containing downloaded model folders |
+| `SKETCHFAB_DOWNLOAD_TIMEOUT_MS` | No | `1800000` (30 min) | Timeout for a download run (covers first Docker image build) |
 
-Do **not** use `pi install npm:pi-extension-template` as the main onboarding path. That legacy [`pi-extension-template`](https://www.npmjs.com/package/pi-extension-template) npm package predates the scaffold CLI and is not maintained as the onboarding artifact. Use **`create-pi-extension`** to scaffold a new project instead. After you publish your own extension, install it with `pi install npm:YOUR_PACKAGE_NAME` as documented in that project's README.
+Environment variables are read on each tool call. Search terms and UIDs go to Sketchfab; selected previews appear in Pi's conversation context.
 
-## Package contents
-
-| Path | Purpose |
-|---|---|
-| Repository root | Template source (not published to npm) |
-| `packages/create-pi-extension/` | Published scaffold CLI |
-| `scaffold/` | Generated-package README source synced into the bundled template |
-| `docs/` | Maintainer docs and template bootstrap guides |
+If Sketchfab returns HTTP 429, wait before retrying.
 
 ## Development
 
-```bash
-npm install
-npm run ci
-```
-
-`npm run ci` runs typecheck, `sync:template`, tests, `smoke:pi`, `review:guardrails`, a `create-pi-extension` pack check, and template sync assertions.
-
-`smoke:pi` exercises selected extension behavior in the pinned Pi host offline. It does not provide interactive or model-backed end-to-end coverage. See the [Pi SDK compatibility guide](docs/pi-sdk-compatibility.md#runtime-verification) for details.
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/template-sync.md`](docs/template-sync.md).
-
-## Release
-
-Releases publish **`create-pi-extension`** to npm through Trusted Publishing. The root template source is not published.
-
-See [`docs/release.md`](docs/release.md) for setup details.
-
-## Docs
-
-- [Template setup checklist](docs/template-checklist.md) — CLI and GitHub Template setup, repository settings, and cleanup
-- [`docs/template-sync.md`](docs/template-sync.md) — refresh `packages/create-pi-extension/template/` before CLI publish
-- [`docs/template-sync-checklist.md`](docs/template-sync-checklist.md) — checklist for syncing and verifying the bundled template
-- [`docs/examples.md`](docs/examples.md) — extension, skill, prompt, and theme examples
-- [`docs/release.md`](docs/release.md) — Trusted Publishing and monorepo publish path
-- [`docs/publish-local-validation.md`](docs/publish-local-validation.md) — local checks before merge or publish dispatch
-- [`ROADMAP.md`](ROADMAP.md) — current status, priorities, and the maintenance seed backlog
-
-## Security
-
-Pi packages can execute code with your local permissions. Review extensions before installing third-party packages.
-
-For vulnerability reporting, see [`SECURITY.md`](SECURITY.md).
-
-## Links
-
-- npm (`create-pi-extension`): https://www.npmjs.com/package/create-pi-extension
-- GitHub: https://github.com/eiei114/pi-extension-template
-- Issues: https://github.com/eiei114/pi-extension-template/issues
-
-## License
-
-MIT
+`npm run ci` runs TypeScript checks and the offline Node test suite. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks.
