@@ -1,0 +1,52 @@
+# One grouped PR per ecosystem per week. Pi SDK packages (@earendil-works/*)
+# move together in their own group so they never arrive as conflicting
+# per-package PRs. Security updates stay ungrouped.
+version: 2
+updates:
+- package-ecosystem: npm
+  directory: /
+  schedule:
+    interval: weekly
+    day: tuesday
+    time: "02:00"
+    timezone: Asia/Tokyo
+  open-pull-requests-limit: 2
+  labels:
+  - dependencies
+  commit-message:
+    prefix: chore
+    include: scope
+  # typebox must stay exactly equal to the pin @earendil-works/pi-coding-agent declares: any
+  # other root version makes npm install a second TypeBox copy in the tree, which breaks the
+  # schema/host boundary recorded in docs/pi-sdk-compatibility.md. The pin therefore moves
+  # only with a coordinated pi-sdk bump, never from a bump proposal. Documented `ignore`
+  # semantics also stop Dependabot security update PRs for this dependency, so a typebox
+  # advisory needs a manual pin move against the host pin:
+  # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#ignore--
+  ignore:
+  - dependency-name: typebox
+  groups:
+    pi-sdk:
+      patterns:
+      - "@earendil-works/*"
+    npm-dependencies:
+      patterns:
+      - "*"
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: weekly
+    day: tuesday
+    time: "02:00"
+    timezone: Asia/Tokyo
+  open-pull-requests-limit: 2
+  labels:
+  - dependencies
+  - github_actions
+  commit-message:
+    prefix: chore
+    include: scope
+  groups:
+    github-actions-dependencies:
+      patterns:
+      - "*"
